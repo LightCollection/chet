@@ -29,7 +29,7 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    printf '%s\\n' "$DOCKERHUB_REPO" | grep -Eq '^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9._-]*
+                    printf '%s\\n' "$DOCKERHUB_REPO" | grep -Eq '^[a-z0-9][a-z0-9_-]*/[a-z0-9][a-z0-9._-]*$' || {
                         echo "Aizpildi parametru DOCKERHUB_REPO."
                         exit 1
                     }
