@@ -33,7 +33,7 @@ data "aws_ami" "ubuntu" {
   owners = ["099720109477"] # Canonical
 }
 
-# Security Group: HTTP/HTTPS only (No inbound SSH ports needed since SSM uses outbound HTTPS)
+# Security Group: HTTP only (No inbound SSH ports needed since SSM uses outbound HTTPS)
 resource "aws_security_group" "slice_sip_sg" {
   name        = "slice-sip-ssm-sg"
   description = "Capstone SG: SSM Managed Instance"
@@ -47,13 +47,6 @@ resource "aws_security_group" "slice_sip_sg" {
     cidr_blocks = ["0.0.0.0/0"]
   }
 
-  ingress {
-    description = "Public HTTPS"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
 
   egress {
     from_port   = 0
@@ -67,23 +60,37 @@ resource "aws_security_group" "slice_sip_sg" {
   }
 }
 
-# Look up the pre-existing IAM role
-data "aws_iam_role" "ssm_role" {
-  name = "Bootcamp-Instance-Profile"
+# Dedicated EC2 role for Systems Manager access.
+resource "aws_iam_role" "ssm" {
+  name_prefix = "slice-sip-ssm-"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect = "Allow"
+      Principal = { Service = "ec2.amazonaws.com" }
+      Action = "sts:AssumeRole"
+    }]
+  })
 }
 
-# Look up the pre-existing IAM instance profile to bypass user permissions
-data "aws_iam_instance_profile" "ssm_profile" {
-  name = "Bootcamp-Instance-Profile"
+resource "aws_iam_role_policy_attachment" "ssm" {
+  role       = aws_iam_role.ssm.name
+  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
+}
+
+resource "aws_iam_instance_profile" "ssm" {
+  name_prefix = "slice-sip-ssm-"
+  role        = aws_iam_role.ssm.name
 }
 
 # EC2 Instance configured for SSM access
 resource "aws_instance" "slice_sip_server" {
   ami                    = data.aws_ami.ubuntu.id
-  instance_type          = "t3.medium"
+  instance_type          = var.instance_type
   vpc_security_group_ids = [aws_security_group.slice_sip_sg.id]
-  iam_instance_profile   = data.aws_iam_instance_profile.ssm_profile.name
+  iam_instance_profile   = aws_iam_instance_profile.ssm.name
   user_data              = file("user_data.sh")
+  depends_on             = [aws_iam_role_policy_attachment.ssm]
 
   root_block_device {
     volume_size = 20
@@ -98,4 +105,13 @@ resource "aws_instance" "slice_sip_server" {
 output "public_ip" {
   value       = aws_instance.slice_sip_server.public_ip
   description = "The public IP address of the server."
+}
+
+variable "instance_type" {
+  type = string
+  default = "t3.micro"
+}
+
+output "instance_id" {
+  value = aws_instance.slice_sip_server.id
 }

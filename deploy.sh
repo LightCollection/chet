@@ -1,5 +1,3 @@
-#should be used to use all orchestration features
-
 #!/bin/bash
 set -euo pipefail
 
@@ -29,8 +27,7 @@ fi
 terraform apply
 
 # Get instance ID
-INSTANCE_ID=$(terraform state show aws_instance.slice_sip_server |
-    awk '$1 == "id" && $2 == "=" {print $3; exit}')
+INSTANCE_ID=$(terraform output -raw instance_id)
 
 if [ -z "$INSTANCE_ID" ]; then
     echo "Instance ID not found"
@@ -46,6 +43,14 @@ aws ssm wait instance-online \
 
 # Configure server
 bash ansible/runansible.sh "$INSTANCE_ID"
+
+# Build and run the application from the configured repository via SSM.
+COMMAND_ID=$(aws ssm send-command \
+    --region "$REGION" --instance-ids "$INSTANCE_ID" \
+    --document-name AWS-RunShellScript \
+    --parameters '{"commands":["set -eu","docker build -t slice-sip:local /opt/slice-sip","docker rm -f slice-sip || true","docker run -d --name slice-sip --restart unless-stopped -p 80:80 slice-sip:local"]}' \
+    --query Command.CommandId --output text)
+aws ssm wait command-executed --region "$REGION" --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID"
 
 # Check website
 PUBLIC_IP=$(terraform output -raw public_ip)
